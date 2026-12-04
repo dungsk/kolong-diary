@@ -168,6 +168,20 @@ nav button[aria-current="page"]{background:var(--blush-soft);color:var(--navy)}
 .mbar .track{grid-column:1 / -1;height:8px;background:var(--sky-2);border-radius:999px;overflow:hidden}
 .mbar .track i{display:block;height:100%;background:var(--navy);border-radius:999px}
 
+/* timesheet: from-to entry */
+.fields .three{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fields .three label:first-child{grid-column:1 / -1}
+.fields input[type=date],.fields input[type=time]{min-height:2.6em}
+.calc{display:flex;align-items:center;gap:10px;margin-top:12px}
+.calcv{flex:1;min-width:0;color:var(--navy);font-family:var(--display)}
+.calcv b{font-weight:400;font-size:2rem;font-variant-numeric:tabular-nums}
+.calcv small{display:block;font-family:var(--body);font-size:.8rem;color:var(--ink-soft)}
+.hint{margin:.4em 0 0;font-size:.85rem;color:#d0587a;min-height:0}
+.hint:empty{display:none}
+#tsForm.editing{border-color:var(--blush);box-shadow:0 0 0 3px var(--blush-soft),var(--shadow)}
+.tsrow.editing{background:var(--blush-soft);border-radius:12px}
+.linkbtn.danger{color:#d0587a}
+
 </style>
 </head>
 <body>
@@ -217,27 +231,23 @@ nav button[aria-current="page"]{background:var(--blush-soft);color:var(--navy)}
   <!-- timesheet -->
   <section id="tsView" aria-label="타임시트" hidden>
     <div class="hello" aria-hidden="true"><img id="tsBuddy" alt=""><p class="say" id="tsSay"></p></div>
-    <div class="card ts-card">
-      <h3 id="formTitle">타이머로 기록</h3>
-      <datalist id="matters"></datalist>
+    <div class="card ts-card" id="tsForm">
+      <h3 id="formTitle">업무 기록</h3>
+      <datalist id="descs"></datalist>
       <div class="fields">
-        <label>사건 / 의뢰인<input id="tsMatter" list="matters" autocomplete="off" placeholder="예: 2026가합1234 김OO"></label>
-        <label>업무 내용<input id="tsDesc" autocomplete="off" placeholder="예: 준비서면 초안 작성"></label>
-        <div class="two" id="manualRow" hidden>
+        <div class="three">
           <label>날짜<input id="tsDate" type="date"></label>
-          <label>시간 (0.1 = 6분)<input id="tsHours" type="number" inputmode="decimal" min="0.1" step="0.1" placeholder="1.5"></label>
+          <label>시작<input id="tsStart" type="time"></label>
+          <label>끝<input id="tsEnd" type="time"></label>
         </div>
+        <label>업무 내용<input id="tsDesc" list="descs" autocomplete="off" placeholder="예: 준비서면 초안 작성"></label>
       </div>
-      <div class="timer" id="timerBox">
-        <output id="timerOut">0:00:00</output>
-        <button class="btn" id="timerBtn" type="button">시작</button>
+      <div class="calc">
+        <div class="calcv"><b id="tsCalc">–</b><span> 시간</span><small id="tsCalcNote">시작과 끝 시각을 넣어 주세요</small></div>
+        <button class="btn plain small" id="tsCancel" type="button" hidden>취소</button>
+        <button class="btn" id="tsSave" type="button">기록</button>
       </div>
-      <div class="row" id="manualActs" hidden>
-        <span class="muted" id="manualHint" style="flex:1"></span>
-        <button class="btn plain small" id="manualCancel" type="button">취소</button>
-        <button class="btn" id="manualSave" type="button">기록</button>
-      </div>
-      <div class="row"><button class="linkbtn" id="toggleManual" type="button">직접 입력하기</button></div>
+      <p class="hint" id="tsHint" aria-live="polite"></p>
     </div>
 
     <div class="card ts-card">
@@ -276,8 +286,6 @@ nav button[aria-current="page"]{background:var(--blush-soft);color:var(--navy)}
         <div><b id="statAvg">0.0</b><span>하루 평균</span></div>
       </div>
       <div class="chart" id="statChart" aria-hidden="true"></div>
-      <h4 class="subh">사건별</h4>
-      <div id="statBars"></div>
       <div class="row"><button class="btn plain small" id="copyPeriod" type="button">이 기간 복사</button></div>
     </div>
   </section>
@@ -522,7 +530,7 @@ $('prevMonth').addEventListener('click', () => shiftMonth(-1));
 $('nextMonth').addEventListener('click', () => shiftMonth(1));
 
 /* ---------- timesheet ---------- */
-// hours are kept as tenths (u = 0.1h = 6 minutes) so sums never drift
+// a row is {date, start:'HH:MM', end:'HH:MM', desc, u}; hours are kept as tenths (u = 0.1h = 6 minutes), rounded up
 const fmtH = u => (u / 10).toFixed(1) + '시간';
 const tsRows = pred => Object.entries(ST.ts).filter(([, e]) => !e.deleted && pred(e)).map(([id, e]) => ({ id, ...e }));
 function weekStart(s) { const d = parse(s); const k = (d.getDay() + 6) % 7; d.setDate(d.getDate() - k); return ymd(d); }
@@ -534,75 +542,64 @@ function putTs(id, row) {
   persist(); scheduleSync();
 }
 function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+const toMin = s => s && /^\d{2}:\d{2}/.test(s) ? +s.slice(0, 2) * 60 + +s.slice(3, 5) : null;
+const rowLabel = r => r.start && r.end ? `${r.start} – ${r.end}` : (r.matter || '시간 기록');
+const byStart = (a, b) => a.date.localeCompare(b.date) || (a.start || '99').localeCompare(b.start || '99') || a.updated - b.updated;
 
-let timer = null, editId = null, manual = false, timerTick = 0;
-function renderMatters() {
-  const seen = new Map();
-  for (const e of tsRows(() => true).sort((a, b) => b.updated - a.updated)) if (e.matter && !seen.has(e.matter)) seen.set(e.matter, 1);
-  const dl = $('matters'); dl.replaceChildren();
-  for (const m of [...seen.keys()].slice(0, 30)) { const o = document.createElement('option'); o.value = m; dl.append(o); }
+let editId = null;
+function calcForm() {
+  const a = toMin($('tsStart').value), b = toMin($('tsEnd').value);
+  $('tsHint').textContent = '';
+  if (a == null || b == null) { $('tsCalc').textContent = '–'; $('tsCalcNote').textContent = '시작과 끝 시각을 넣어 주세요'; return null; }
+  const m = b - a;
+  if (m <= 0) { $('tsCalc').textContent = '–'; $('tsCalcNote').textContent = '끝 시각이 시작보다 늦어야 해요'; return null; }
+  const u = Math.ceil(m / 6);
+  $('tsCalc').textContent = (u / 10).toFixed(1);
+  $('tsCalcNote').textContent = `${Math.floor(m / 60) ? Math.floor(m / 60) + '시간 ' : ''}${m % 60}분 · 6분 단위 올림`;
+  return u;
 }
-function fmtClock(ms) { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; }
-function renderTimer() {
-  const box = $('timerBox');
-  box.classList.toggle('running', !!timer);
-  $('timerOut').textContent = fmtClock(timer ? Date.now() - timer.start : 0);
-  $('timerBtn').textContent = timer ? '정지하고 기록' : '시작';
-  clearInterval(timerTick);
-  if (timer) timerTick = setInterval(() => { $('timerOut').textContent = fmtClock(Date.now() - timer.start); }, 1000);
+function resetForm() {
+  editId = null;
+  $('formTitle').textContent = '업무 기록'; $('tsSave').textContent = '기록'; $('tsCancel').hidden = true;
+  $('tsForm').classList.remove('editing');
+  $('tsDate').value = ST.tsDate;
+  const last = tsRows(e => e.date === ST.tsDate && e.end).sort(byStart).pop();
+  $('tsStart').value = last ? last.end : ''; $('tsEnd').value = ''; $('tsDesc').value = '';
+  calcForm();
 }
-function setManual(on, row) {
-  manual = on; editId = row ? row.id : null;
-  $('manualRow').hidden = !on; $('manualActs').hidden = !on; $('timerBox').hidden = on;
-  $('toggleManual').hidden = on;
-  $('formTitle').textContent = !on ? '타이머로 기록' : editId ? '기록 고치기' : '직접 입력';
-  $('manualSave').textContent = editId ? '고치기' : '기록';
-  if (on) {
-    $('tsDate').value = row ? row.date : ST.tsDate;
-    $('tsHours').value = row ? (row.u / 10).toFixed(1) : '';
-    if (row) { $('tsMatter').value = row.matter; $('tsDesc').value = row.desc; }
-    $('manualHint').textContent = '';
-  }
+function editRow(r) {
+  editId = r.id;
+  $('formTitle').textContent = '기록 고치기'; $('tsSave').textContent = '고치기'; $('tsCancel').hidden = false;
+  $('tsForm').classList.add('editing');
+  $('tsDate').value = r.date; $('tsStart').value = r.start || ''; $('tsEnd').value = r.end || ''; $('tsDesc').value = r.desc || '';
+  calcForm();
+  $('tsForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function readForm() {
-  return { matter: $('tsMatter').value.trim(), desc: $('tsDesc').value.trim() };
-}
-$('timerBtn').addEventListener('click', async () => {
-  if (!timer) {
-    const f = readForm();
-    timer = { start: Date.now(), ...f };
-    await kv.set('timer', timer); renderTimer(); renderTsBuddy();
-    return;
-  }
-  const f = readForm(), mins = (Date.now() - timer.start) / 60000;
-  const u = Math.max(1, Math.ceil(mins / 6 - 1e-9));
-  const row = { date: ymd(new Date(timer.start)), matter: f.matter || timer.matter || '(사건 미입력)', desc: f.desc || timer.desc || '', u };
-  timer = null; await kv.del('timer');
-  putTs(newId(), row);
-  ST.tsDate = row.date;
-  $('tsDesc').value = '';
-  renderTimer(); renderTs();
-  toast(`${fmtH(u)} 기록했어요`);
+$('tsStart').addEventListener('input', calcForm);
+$('tsEnd').addEventListener('input', calcForm);
+$('tsCancel').addEventListener('click', resetForm);
+$('tsSave').addEventListener('click', () => {
+  const date = $('tsDate').value, desc = $('tsDesc').value.trim(), u = calcForm();
+  const hint = msg => { $('tsHint').textContent = msg; };
+  if (!date) return hint('날짜를 골라 주세요');
+  if (u == null) return hint($('tsCalcNote').textContent);
+  if (!desc) { $('tsDesc').focus(); return hint('업무 내용을 적어 주세요'); }
+  const was = editId;
+  putTs(editId || newId(), { date, start: $('tsStart').value, end: $('tsEnd').value, desc, u });
+  ST.tsDate = date;
+  toast(was ? '고쳤어요' : `${fmtH(u)} 기록했어요`);
+  renderTs(); resetForm();
 });
-$('toggleManual').addEventListener('click', () => { setManual(true); $('tsMatter').focus(); });
-$('manualCancel').addEventListener('click', () => { setManual(false); $('tsMatter').value = ''; $('tsDesc').value = ''; });
-$('manualSave').addEventListener('click', () => {
-  const f = readForm(), date = $('tsDate').value, h = parseFloat($('tsHours').value);
-  if (!f.matter) { $('manualHint').textContent = '사건을 적어 주세요'; $('tsMatter').focus(); return; }
-  if (!date) { $('manualHint').textContent = '날짜를 골라 주세요'; return; }
-  if (!(h > 0)) { $('manualHint').textContent = '시간을 0.1 단위로 적어 주세요'; $('tsHours').focus(); return; }
-  const u = Math.max(1, Math.round(h * 10));
-  const id = editId || newId();
-  putTs(id, { date, matter: f.matter, desc: f.desc, u });
-  toast(editId ? '고쳤어요' : `${fmtH(u)} 기록했어요`);
-  ST.tsDate = date; setManual(false); $('tsDesc').value = '';
-  renderTs();
-});
+function renderDescs() {
+  const seen = new Set();
+  for (const e of tsRows(() => true).sort((a, b) => b.updated - a.updated)) if (e.desc) seen.add(e.desc);
+  const dl = $('descs'); dl.replaceChildren();
+  for (const m of [...seen].slice(0, 30)) { const o = document.createElement('option'); o.value = m; dl.append(o); }
+}
 function renderTsBuddy() {
   const day = tsRows(e => e.date === todayStr()).reduce((s, e) => s + e.u, 0);
   let k = 'default', say = '오늘 업무도 화이팅!';
-  if (timer) { k = 'curious'; say = '집중하는 중… 옆에 있을게'; }
-  else if (day >= 100) { k = 'tired'; say = `오늘 ${fmtH(day)}… 너무 고생했어`; }
+  if (day >= 100) { k = 'tired'; say = `오늘 ${fmtH(day)}… 너무 고생했어`; }
   else if (day >= 60) { k = 'love'; say = `오늘 ${fmtH(day)}, 대단해!`; }
   else if (day > 0) { k = 'front'; say = `오늘 ${fmtH(day)} 기록했어`; }
   $('tsBuddy').src = SP[k] || SP['front']; $('tsSay').textContent = say;
@@ -611,20 +608,25 @@ function renderTs() {
   const d = ST.tsDate, t = todayStr();
   $('tsDayTitle').textContent = d === t ? `오늘 · ${shortDate(d)}` : shortDate(d);
   $('tsNext').disabled = d >= t;
-  const rows = tsRows(e => e.date === d).sort((a, b) => a.updated - b.updated);
+  const rows = tsRows(e => e.date === d).sort(byStart);
   const list = $('tsList'); list.replaceChildren();
   if (!rows.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = '이 날 기록이 없어요'; list.append(p); }
   for (const r of rows) {
-    const div = document.createElement('div'); div.className = 'tsrow';
-    const m = document.createElement('div'); m.className = 'm'; m.textContent = r.matter;
+    const div = document.createElement('div'); div.className = 'tsrow'; div.id = 'ts-' + r.id;
+    if (r.id === editId) div.classList.add('editing');
+    const m = document.createElement('div'); m.className = 'm'; m.textContent = rowLabel(r);
     const h = document.createElement('div'); h.className = 'h'; h.textContent = (r.u / 10).toFixed(1);
     const ds = document.createElement('div'); ds.className = 'd'; ds.textContent = r.desc || '';
     const acts = document.createElement('div'); acts.className = 'acts';
     const ed = document.createElement('button'); ed.type = 'button'; ed.className = 'linkbtn'; ed.textContent = '고치기';
-    ed.addEventListener('click', () => { setManual(true, r); scrollTo({ top: 0, behavior: 'smooth' }); });
-    const del = document.createElement('button'); del.type = 'button'; del.className = 'linkbtn'; del.textContent = '지우기';
+    ed.addEventListener('click', () => editRow(r));
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'linkbtn danger'; del.textContent = '지우기';
     del.addEventListener('click', () => {
-      if (del.dataset.armed) { putTs(r.id, { date: r.date, deleted: true }); renderTs(); toast('지웠어요'); return; }
+      if (del.dataset.armed) {
+        putTs(r.id, { date: r.date, deleted: true });
+        if (editId === r.id) resetForm();
+        renderTs(); toast('지웠어요'); return;
+      }
       del.dataset.armed = '1'; del.textContent = '한 번 더 누르면 지워져요';
       setTimeout(() => { delete del.dataset.armed; del.textContent = '지우기'; }, 3000);
     });
@@ -635,12 +637,12 @@ function renderTs() {
   const ws = weekStart(d), we = addDays(ws, 6);
   $('tsWeekLabel').textContent = `이 주 (${shortDate(ws).replace(/ \(.\)/, '')}~${shortDate(we).replace(/ \(.\)/, '')})`;
   $('tsWeekTotal').textContent = fmtH(tsRows(e => e.date >= ws && e.date <= we).reduce((s, e) => s + e.u, 0));
-  renderMatters(); renderTsBuddy(); renderStats();
+  renderDescs(); renderTsBuddy(); renderStats();
 }
 function tsv(rows) {
   const clean = s => String(s || '').replace(/[\t\r\n]+/g, ' ');
-  return ['날짜\t사건\t업무 내용\t시간'].concat(rows.sort((a, b) => a.date.localeCompare(b.date) || a.updated - b.updated)
-    .map(r => [r.date, clean(r.matter), clean(r.desc), (r.u / 10).toFixed(1)].join('\t'))).join('\n');
+  return ['날짜\t시작\t끝\t업무 내용\t시간'].concat(rows.sort(byStart)
+    .map(r => [r.date, r.start || '', r.end || '', clean(r.desc || r.matter), (r.u / 10).toFixed(1)].join('\t'))).join('\n');
 }
 $('copyDay').addEventListener('click', async () => {
   const rows = tsRows(e => e.date === ST.tsDate);
@@ -671,8 +673,8 @@ function renderStats() {
   const [a, b] = statBounds();
   const rows = tsRows(e => e.date >= a && e.date <= b);
   const total = rows.reduce((s, e) => s + e.u, 0);
-  const byDay = new Map(), byMatter = new Map();
-  for (const r of rows) { byDay.set(r.date, (byDay.get(r.date) || 0) + r.u); byMatter.set(r.matter, (byMatter.get(r.matter) || 0) + r.u); }
+  const byDay = new Map();
+  for (const r of rows) byDay.set(r.date, (byDay.get(r.date) || 0) + r.u);
   $('statPeriod').textContent = `${longDate(a)} ~ ${longDate(b)} · ${rows.length}건`;
   $('statTotal').textContent = (total / 10).toFixed(1);
   $('statDaysN').textContent = byDay.size;
@@ -699,18 +701,6 @@ function renderStats() {
     const lab = document.createElement('span'); lab.textContent = (cols.length > 16 && i % 5 && i !== cols.length - 1) ? '' : label;
     c.append(bar, lab); chart.append(c);
   });
-  // by matter
-  const box = $('statBars'); box.replaceChildren();
-  if (!rows.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = '이 기간 기록이 없어요'; box.append(p); return; }
-  const top = Math.max(...byMatter.values());
-  for (const [m, u] of [...byMatter].sort((x, y) => y[1] - x[1])) {
-    const r = document.createElement('div'); r.className = 'mbar';
-    const n = document.createElement('span'); n.className = 'n'; n.textContent = m;
-    const v = document.createElement('span'); v.className = 'v'; v.textContent = `${(u / 10).toFixed(1)}h · ${Math.round(u / total * 100)}%`;
-    const track = document.createElement('div'); track.className = 'track';
-    const fill = document.createElement('i'); fill.style.width = (u / top * 100) + '%'; track.append(fill);
-    r.append(n, v, track); box.append(r);
-  }
 }
 $('statRange').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -726,8 +716,8 @@ $('copyPeriod').addEventListener('click', async () => {
   toast(await copyText(tsv(rows)) ? `${rows.length}건 복사했어요` : '복사를 못 했어요. 다시 눌러 주세요');
 });
 
-$('tsPrev').addEventListener('click', () => { ST.tsDate = addDays(ST.tsDate, -1); renderTs(); });
-$('tsNext').addEventListener('click', () => { if (ST.tsDate < todayStr()) { ST.tsDate = addDays(ST.tsDate, 1); renderTs(); } });
+$('tsPrev').addEventListener('click', () => { ST.tsDate = addDays(ST.tsDate, -1); renderTs(); if (!editId) resetForm(); });
+$('tsNext').addEventListener('click', () => { if (ST.tsDate < todayStr()) { ST.tsDate = addDays(ST.tsDate, 1); renderTs(); if (!editId) resetForm(); } });
 
 /* ---------- views ---------- */
 function show(view) {
@@ -737,7 +727,7 @@ function show(view) {
   for (const [id, v] of [['tabWrite', 'write'], ['tabCal', 'cal'], ['tabTs', 'ts']]) $(id).setAttribute('aria-current', view === v ? 'page' : 'false');
   if (view === 'write') renderWrite();
   else if (view === 'cal') { ST.month = ST.date.slice(0, 7); renderCal(); }
-  else { renderTimer(); renderTs(); }
+  else { renderTs(); resetForm(); }
   scrollTo(0, 0);
 }
 $('tabWrite').addEventListener('click', () => { if (ST.view === 'write') goDate(todayStr()); else show('write'); });
@@ -953,7 +943,7 @@ function renderSettings() {
 async function logout() {
   try { if (token && window.google) google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
   token = null; tokenExp = 0; try { sessionStorage.removeItem('kn-tok'); } catch (e) {}
-  await kv.del(storeKey()); await kv.del('acct'); await kv.del('timer'); timer = null;
+  await kv.del(storeKey()); await kv.del('acct'); await kv.del('timer');
   ST.acct = null; await loadStore();
   $('settings').hidden = true; showGate();
 }
@@ -970,7 +960,6 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { flushEdit(); persistNow(); }
   else {
     if (ST.view === 'write' && ST.date < todayStr() && !getEntry(ST.date) && !$('text').value.trim()) goDate(todayStr());
-    if (ST.view === 'ts') renderTimer();
     sync(false);
   }
 });
@@ -985,9 +974,7 @@ $('hdrImg').src = SP['front']; $('gateImg').src = SP['main'];
     loadGsi().catch(() => {});
   }
   await loadStore();
-  timer = (await kv.get('timer')) || null;
-  if (timer) { $('tsMatter').value = timer.matter || ''; $('tsDesc').value = timer.desc || ''; }
-  show(timer ? 'ts' : 'write');
+  show('write');
   if (CLIENT_ID && !ST.acct) showGate();
   else if (ST.acct) sync(false);
 })();
