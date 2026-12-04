@@ -1,6 +1,6 @@
 # 코롱이 노트
 
-하루 한 장, 코롱이랑 쓰는 일기 + 업무 타임시트. https://dungsk.github.io/kolong-diary/
+하루 한 장, 코롱이랑 쓰는 일기. 홈은 [코롱이 평원](https://dungsk.github.io/kolong/)이고, 업무 기록은 [코롱이 타임시트](https://github.com/dungsk/kolong-timesheet)로 분리됐다. https://dungsk.github.io/kolong-diary/
 
 기록은 각자의 구글 드라이브(`코롱이 노트` 폴더)에만 저장된다. 서버도 DB도 없다. 명세는 [docs/SPEC.md](docs/SPEC.md).
 
@@ -9,7 +9,7 @@
 빌드 단계가 없다. 이 폴더가 그대로 사이트다.
 
 ```
-py -m http.server 8773      # http://localhost:8773 (구글 로그인 허용 출처)
+cd C:/dev && py -m http.server 8773   # http://localhost:8773/kolong-diary/ (구글 로그인 허용 출처; 형제 앱과 같은 출처)
 npm test                    # = node --test tests/*.test.mjs
 ```
 
@@ -19,22 +19,24 @@ npm test                    # = node --test tests/*.test.mjs
 
 ```
 index.html        화면 뼈대 (마크업만)
-css/style.css     디자인 전부
-js/config.js      클라이언트 ID, 기분 6종, 스프라이트 경로, 사진 한도
-js/core.js        순수 로직: 날짜, 시간 계산, 병합 규칙, TSV/CSV, 통계 구간  ← tests/ 가 검사
-js/store.js       기기 저장(IndexedDB)과 상태. 모든 수정은 여기를 거친다
-js/drive.js       구글 로그인 + 드라이브 동기화. 네트워크는 여기서만
-js/photos.js      사진 줄이기, 기기 보관, 썸네일
+css/base.css      코롱이 앱 공통 디자인 (모든 앱에 같은 파일)
+css/app.css       이 앱만의 디자인
+js/config.js      클라이언트 ID, 드라이브 폴더, 컬렉션, 기분 6종, 스프라이트, 사진 한도
+js/core.js        순수 로직: 날짜, 한 달 전, 연속 기록, 병합 규칙, 카드 줄바꿈  ← tests/ 가 검사
+js/store.js       기기 저장(IndexedDB)과 상태. 모든 수정은 여기를 거친다   (공통 파일)
+js/drive.js       구글 로그인 + 드라이브 동기화. 네트워크는 여기서만     (공통 파일)
+js/ui.js          DOM 도우미, 토스트, 복사, 파일 저장                   (공통 파일)
+js/bones.js       평원에 뼈다귀 보내기 (localStorage 'kolong-bones')    (공통 파일)
+js/photos.js      사진 줄이기, 기기 보관, 썸네일, 드라이브 업로드(동기화 단계)
 js/card.js        공유 카드 이미지 그리기
-js/diary.js       쓰기 · 달력 화면
-js/timesheet.js   타임시트 화면
+js/diary.js       쓰기(+한 달 전 오늘) · 달력 · 사진 모아보기 화면
 js/app.js         탭 전환, 상태 줄, 로그인, 설정, 시작
 sprites/          코롱이 원본 그림 (다시 그리지 않는다)
 tests/            node 내장 테스트
 tools/make_icons.py  앱 아이콘 다시 만들기
 ```
 
-의존 방향은 한쪽으로만 흐른다: `config/core → store → drive → photos/card → diary/timesheet → app`.
+의존 방향은 한쪽으로만 흐른다: `config/core → store → drive → photos/card → diary → app`.
 화면끼리는 서로 import하지 않는다. 화면 전환이 필요하면 `ui.nav.show()`.
 저장 → 동기화 → 화면 갱신은 구독으로 잇는다: `store.onChange`(로컬 수정), `drive.onSync`(드라이브 결과).
 

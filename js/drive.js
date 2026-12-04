@@ -1,16 +1,19 @@
 // Google sign-in and Drive sync. The only module that talks to the network.
-// Drive layout, inside the user's own Drive:  코롱이 노트/2026-12.json, ts-2026-12.json, 사진/2026-12-04-1.jpg
-import { CLIENT_ID, SCOPE, FOLDER, PHOTO_FOLDER } from './config.js';
-import { ST, kv, persist, persistNow, onChange } from './store.js';
-import { FILE_RE, isTsFile, fileOfDiary, fileOfTs, itemsOfFile, mergeFile } from './core.js';
+// Shared by every Korong app (same file in each repo). Each app keeps its files in its own Drive folder (config.FOLDER).
+import { CLIENT_ID, SCOPE, FOLDER, COLLECTIONS } from './config.js';
+import { ST, persist, persistNow, onChange } from './store.js';
+import { itemsOfFile, mergeFile } from './core.js';
 
 const API = 'https://www.googleapis.com/drive/v3', UPL = 'https://www.googleapis.com/upload/drive/v3';
 export class NeedAuth extends Error {}
 
-/* ---------- token (about 1 hour; a new one needs a user tap because it opens a popup) ---------- */
-let token = null, tokenExp = 0;
-try { const t = JSON.parse(sessionStorage.getItem('kn-tok') || 'null'); if (t && t.exp > Date.now()) ({ token, exp: tokenExp } = t); } catch (e) {}
-export const hasToken = () => !!token && Date.now() < tokenExp - 60000;
+/* ---------- token ----------
+   About 1 hour. Kept in localStorage so reopening the app (or another Korong app: same origin, same client) does not
+   ask again. Getting a new one opens a popup, which browsers only allow right after a tap. */
+const TOK = 'kolong-tok';
+let tok = null;
+try { tok = JSON.parse(localStorage.getItem(TOK) || 'null'); } catch (e) {}
+export const hasToken = () => !!tok && Date.now() < tok.exp - 60000 && (!ST.acct || !tok.email || tok.email === ST.acct.email);
 
 let gsiP = null;
 export function loadGsi() {
@@ -28,8 +31,8 @@ async function requestToken() {
       client_id: CLIENT_ID, scope: SCOPE,
       callback: r => {
         if (r.error) return rej(new Error(r.error));
-        token = r.access_token; tokenExp = Date.now() + (+r.expires_in || 3600) * 1000;
-        try { sessionStorage.setItem('kn-tok', JSON.stringify({ token, exp: tokenExp })); } catch (e) {}
+        tok = { token: r.access_token, exp: Date.now() + (+r.expires_in || 3600) * 1000, email: ST.acct ? ST.acct.email : '' };
+        try { localStorage.setItem(TOK, JSON.stringify(tok)); } catch (e) {}
         res();
       },
       error_callback: e => rej(new Error((e && e.type) || 'popup')),
@@ -40,18 +43,20 @@ async function requestToken() {
 export async function signIn() {
   await requestToken();
   const u = (await (await gfetch(`${API}/about?fields=user(emailAddress,displayName)`)).json()).user;
+  tok.email = u.emailAddress;
+  try { localStorage.setItem(TOK, JSON.stringify(tok)); } catch (e) {}
   return { email: u.emailAddress, name: u.displayName || u.emailAddress };
 }
 export function signOut() {
-  try { if (token && window.google) google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
-  token = null; tokenExp = 0;
-  try { sessionStorage.removeItem('kn-tok'); } catch (e) {}
+  try { if (tok && window.google) google.accounts.oauth2.revoke(tok.token, () => {}); } catch (e) {}
+  tok = null;
+  try { localStorage.removeItem(TOK); } catch (e) {}
 }
 
-async function gfetch(url, opt = {}) {
+export async function gfetch(url, opt = {}) {
   if (!hasToken()) throw new NeedAuth();
-  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + token } });
-  if (r.status === 401) { token = null; throw new NeedAuth(); }
+  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + tok.token } });
+  if (r.status === 401) { tok = null; throw new NeedAuth(); }
   if (!r.ok) { const e = new Error('drive ' + r.status); e.status = r.status; throw e; }
   return r;
 }
@@ -59,20 +64,24 @@ export const fetchFile = async id => (await gfetch(`${API}/files/${id}?alt=media
 
 /* ---------- Drive files ---------- */
 const q = s => encodeURIComponent(s);
-async function folder(name, parent) {
+async function findOrMakeFolder(name, parent) {
   const where = `name='${name}' and mimeType='application/vnd.google-apps.folder' and trashed=false` + (parent ? ` and '${parent}' in parents` : '');
   const j = await (await gfetch(`${API}/files?q=${q(where)}&fields=files(id)&spaces=drive`)).json();
   if (j.files && j.files.length) return j.files[0].id;
   const meta = { name, mimeType: 'application/vnd.google-apps.folder', ...(parent ? { parents: [parent] } : {}) };
   return (await (await gfetch(`${API}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(meta) })).json()).id;
 }
-async function mainFolder() { if (!ST.folderId) { ST.folderId = await folder(FOLDER); persist(); } return ST.folderId; }
-async function photoFolder() { if (!ST.photoFolderId) { ST.photoFolderId = await folder(PHOTO_FOLDER, await mainFolder()); persist(); } return ST.photoFolderId; }
+// the app folder (no name) or a folder inside it
+export async function folder(sub) {
+  const key = sub || '/';
+  if (!ST.folders[key]) { ST.folders[key] = await findOrMakeFolder(sub || FOLDER, sub ? await folder() : null); persist(); }
+  return ST.folders[key];
+}
 async function listFiles(fid) {
   return (await (await gfetch(`${API}/files?q=${q(`'${fid}' in parents and trashed=false`)}&fields=files(id,name,modifiedTime)&pageSize=1000&spaces=drive`)).json()).files || [];
 }
 // new file with metadata + content in one request; content is a string or a Blob
-function createFile(name, parent, mime, content) {
+export function createFile(name, parent, mime, content) {
   const b = 'kolong' + Math.random().toString(36).slice(2);
   const body = new Blob([
     `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parent], mimeType: mime })}\r\n`,
@@ -80,34 +89,43 @@ function createFile(name, parent, mime, content) {
   return gfetch(`${UPL}/files?uploadType=multipart&fields=id,modifiedTime`, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
 }
 
-/* ---------- one sync pass: pull changed files, merge, upload photos, push dirty files ---------- */
+/* ---------- one sync pass: pull changed files, merge, run extra steps (photos), push dirty files ---------- */
+const colOf = f => COLLECTIONS.find(c => c.re.test(f));
+const steps = [];
+export const addSyncStep = fn => steps.push(fn); // runs after merging, before pushing
+
 async function syncOnce() {
-  let fid = await mainFolder(), files;
-  try { files = await listFiles(fid); }
+  let fid, files;
+  try { fid = await folder(); files = await listFiles(fid); }
   catch (e) { // folder was deleted in Drive: start over with a fresh one
     if (e.status !== 404) throw e;
-    ST.folderId = ST.photoFolderId = null; ST.remote = {}; fid = await mainFolder(); files = [];
+    ST.folders = {}; ST.remote = {}; fid = await folder(); files = [];
   }
   const seen = new Set(); let changed = false;
   for (const file of files) {
-    const f = file.name.replace(/\.json$/, '');
-    if (!FILE_RE.test(f) || seen.has(f)) continue;
+    const f = file.name.replace(/\.json$/, ''), c = colOf(f);
+    if (!c || seen.has(f)) continue;
     seen.add(f);
     const known = ST.remote[f];
     if (known && known.id === file.id && known.modified === file.modifiedTime) continue;
     const data = await (await gfetch(`${API}/files/${file.id}?alt=media`)).json();
-    const r = mergeFile(isTsFile(f) ? ST.ts : ST.entries, f, (data && data.entries) || {});
+    const r = mergeFile(ST[c.name], f, (data && data.entries) || {}, c.fileOf);
     if (r.changed) changed = true;
     if (r.push) ST.dirty.add(f);
     ST.remote[f] = { id: file.id, modified: file.modifiedTime };
   }
-  for (const f in ST.remote) if (!seen.has(f)) { delete ST.remote[f]; ST.dirty.add(f); }  // file removed in Drive
-  for (const d in ST.entries) if (!ST.remote[fileOfDiary(d)]) ST.dirty.add(fileOfDiary(d));
-  for (const id in ST.ts) if (ST.ts[id].date && !ST.remote[fileOfTs(ST.ts[id])]) ST.dirty.add(fileOfTs(ST.ts[id]));
-  await uploadPhotos();
-  await trashPhotos();
+  for (const f in ST.remote) if (!seen.has(f)) { delete ST.remote[f]; ST.dirty.add(f); } // file removed in Drive
+  for (const c of COLLECTIONS) for (const [k, v] of Object.entries(ST[c.name])) { const f = c.fileOf(k, v); if (f && !ST.remote[f]) ST.dirty.add(f); }
+  for (const step of steps) await step();
+  while (ST.trashQ.length) {
+    try { await gfetch(`${API}/files/${ST.trashQ[0]}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); }
+    catch (err) { if (err.status !== 404 && err.status !== 403) throw err; }
+    ST.trashQ.shift(); persist();
+  }
   for (const f of [...ST.dirty]) {
-    const body = JSON.stringify({ app: 'kolong-note', kind: isTsFile(f) ? 'timesheet' : 'diary', v: 1, month: f.replace('ts-', ''), entries: itemsOfFile(isTsFile(f) ? ST.ts : ST.entries, f) }, null, 1);
+    const c = colOf(f);
+    if (!c) { ST.dirty.delete(f); continue; }
+    const body = JSON.stringify({ app: FOLDER, kind: c.name, v: 1, file: f, entries: itemsOfFile(ST[c.name], f, c.fileOf) }, null, 1);
     const known = ST.remote[f];
     const r = known
       ? await gfetch(`${UPL}/files/${known.id}?uploadType=media&fields=id,modifiedTime`, { method: 'PATCH', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body })
@@ -117,30 +135,6 @@ async function syncOnce() {
   }
   await persistNow();
   return changed;
-}
-// photos taken on this device have no Drive id yet; the entry is re-saved once they have one
-async function uploadPhotos() {
-  for (const [d, e] of Object.entries(ST.entries)) {
-    if (e.deleted || !e.photos) continue;
-    let uploaded = false;
-    for (const [i, p] of e.photos.entries()) {
-      if (p.id) continue;
-      const blob = await kv.get('img:' + p.k);
-      if (!(blob instanceof Blob)) continue; // taken on another device that has not synced yet
-      let pf;
-      try { pf = await photoFolder(); } catch (err) { if (err.status !== 404) throw err; ST.photoFolderId = null; pf = await photoFolder(); }
-      p.id = (await (await createFile(`${d}-${i + 1}.jpg`, pf, 'image/jpeg', blob)).json()).id;
-      uploaded = true;
-    }
-    if (uploaded) { e.updated = Date.now(); ST.dirty.add(fileOfDiary(d)); await persistNow(); }
-  }
-}
-async function trashPhotos() {
-  while (ST.trashQ.length) {
-    try { await gfetch(`${API}/files/${ST.trashQ[0]}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); }
-    catch (err) { if (err.status !== 404 && err.status !== 403) throw err; }
-    ST.trashQ.shift(); persist();
-  }
 }
 
 /* ---------- public sync entry points ---------- */
@@ -173,3 +167,11 @@ export async function sync(interactive) {
 let syncT = 0;
 export function scheduleSync() { clearTimeout(syncT); syncT = setTimeout(() => sync(false), 2500); }
 onChange(scheduleSync);
+
+// The token ran out: the next tap anywhere reconnects quietly (Google closes the popup by itself
+// once the user has agreed before). At most once every 5 minutes, so a refusal is not nagged about.
+let lastTry = 0;
+addEventListener('pointerup', () => {
+  if (!CLIENT_ID || !ST.acct || hasToken() || !navigator.onLine || Date.now() - lastTry < 5 * 60000) return;
+  lastTry = Date.now(); sync(true);
+}, true);

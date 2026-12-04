@@ -15,12 +15,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/app.css">
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
 <div id="app">
   <header>
+    <a class="home" href="../kolong/" aria-label="코롱이 평원(홈)으로">‹ 평원</a>
     <h1><img id="hdrImg" alt="">코롱이 노트</h1>
     <span id="streak"></span>
     <button class="chip" id="loginChip" type="button" hidden>로그인</button>
@@ -51,6 +53,7 @@
         <button class="btn small plain" id="delNo" type="button">취소</button>
       </div>
     </div>
+    <button class="card memory" id="memory" type="button" hidden></button>
   </section>
 
   <!-- calendar -->
@@ -66,65 +69,16 @@
     </div>
   </section>
 
-  <!-- timesheet -->
-  <section id="tsView" aria-label="타임시트" hidden>
-    <div class="hello" aria-hidden="true"><img id="tsBuddy" alt=""><p class="say" id="tsSay"></p></div>
-    <div class="card ts-card" id="tsForm">
-      <h3 id="formTitle">업무 기록</h3>
-      <datalist id="descs"></datalist>
-      <div class="fields">
-        <div class="three">
-          <label>날짜<input id="tsDate" type="date"></label>
-          <label>시작<input id="tsStart" type="time"></label>
-          <label>끝<input id="tsEnd" type="time"></label>
-        </div>
-        <label>업무 내용<input id="tsDesc" list="descs" autocomplete="off" placeholder="예: 준비서면 초안 작성"></label>
+  <!-- photos -->
+  <section id="photoView" aria-label="사진 모아보기" hidden>
+    <div class="card">
+      <div class="calhead">
+        <button class="arrow" id="prevPhMonth" type="button" aria-label="이전 달">‹</button>
+        <h2 id="phMonthTitle"></h2>
+        <button class="arrow" id="nextPhMonth" type="button" aria-label="다음 달">›</button>
       </div>
-      <div class="calc">
-        <div class="calcv"><b id="tsCalc">–</b><span> 시간</span><small id="tsCalcNote">시작과 끝 시각을 넣어 주세요</small></div>
-        <button class="btn plain small" id="tsCancel" type="button" hidden>취소</button>
-        <button class="btn" id="tsSave" type="button">기록</button>
-      </div>
-      <p class="hint" id="tsHint" aria-live="polite"></p>
-    </div>
-
-    <div class="card ts-card">
-      <div class="daybar">
-        <button class="arrow" id="tsPrev" type="button" aria-label="전날">‹</button>
-        <h3 id="tsDayTitle"></h3>
-        <button class="arrow" id="tsNext" type="button" aria-label="다음날">›</button>
-      </div>
-      <div class="tstotal"><span>하루 합계</span><b id="tsDayTotal">0.0시간</b></div>
-      <div id="tsList"></div>
-      <div class="tstotal"><span id="tsWeekLabel">이번 주</span><b id="tsWeekTotal">0.0시간</b></div>
-      <div class="row">
-        <button class="btn plain small" id="copyDay" type="button">이 날 복사</button>
-        <button class="btn plain small" id="copyWeek" type="button">이번 주 복사</button>
-      </div>
-      <p class="muted" style="margin:.6em 0 0">복사하면 날짜 · 사건 · 업무 · 시간이 표 형식으로 담겨요. 엑셀이나 사내 시스템에 그대로 붙여넣으면 돼요.</p>
-    </div>
-
-    <div class="card ts-card">
-      <h3>기간별 통계</h3>
-      <div class="seg" id="statRange" role="group" aria-label="기간">
-        <button type="button" data-r="week" aria-pressed="true">이번 주</button>
-        <button type="button" data-r="month" aria-pressed="false">이번 달</button>
-        <button type="button" data-r="last" aria-pressed="false">지난 달</button>
-        <button type="button" data-r="year" aria-pressed="false">올해</button>
-        <button type="button" data-r="custom" aria-pressed="false">직접</button>
-      </div>
-      <div class="fields"><div class="two" id="customRange" hidden>
-        <label>시작<input id="statFrom" type="date"></label>
-        <label>끝<input id="statTo" type="date"></label>
-      </div></div>
-      <p class="muted" id="statPeriod" style="margin:.7em 0 .2em"></p>
-      <div class="statsum">
-        <div><b id="statTotal">0.0</b><span>총 시간</span></div>
-        <div><b id="statDaysN">0</b><span>일한 날</span></div>
-        <div><b id="statAvg">0.0</b><span>하루 평균</span></div>
-      </div>
-      <div class="chart" id="statChart" aria-hidden="true"></div>
-      <div class="row"><button class="btn plain small" id="copyPeriod" type="button">이 기간 복사</button><button class="btn small" id="csvPeriod" type="button">엑셀 파일로 받기</button></div>
+      <p class="calstats" id="phStats"></p>
+      <div class="gallery" id="gallery"></div>
     </div>
   </section>
 </div>
@@ -132,7 +86,7 @@
 <nav aria-label="화면 이동">
   <button id="tabWrite" type="button" aria-current="page">쓰기</button>
   <button id="tabCal" type="button">달력</button>
-  <button id="tabTs" type="button">타임시트</button>
+  <button id="tabPhotos" type="button">사진</button>
 </nav>
 
 <div class="veil" id="settings" hidden>
@@ -145,8 +99,8 @@
       <button class="btn small danger" id="logoutYes" type="button">로그아웃</button>
       <button class="btn small plain" id="logoutNo" type="button">취소</button>
     </div>
-    <p class="muted">일기와 타임시트는 각자의 구글 드라이브 <b>코롱이 노트</b> 폴더에 저장돼요. 다른 사람은 볼 수 없어요.</p>
-    <p><a href="https://dungsk.github.io/kolong/">코롱이 평원에 놀러 가기</a></p>
+    <p class="muted">일기는 각자의 구글 드라이브 <b>코롱이 노트</b> 폴더에 저장돼요. 다른 사람은 볼 수 없어요.</p>
+    <p><a href="../kolong/">코롱이 평원(홈)</a> · <a href="../kolong-timesheet/">코롱이 타임시트</a> (업무 기록은 이쪽으로 옮겼어요)</p>
     <div class="acts"><button class="btn plain small" id="closeSettings" type="button">닫기</button></div>
   </div>
 </div>

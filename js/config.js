@@ -2,6 +2,9 @@
 export const CLIENT_ID = '181624984633-ljorra3q0duqk2j3elm2jnh64ve88ql0.apps.googleusercontent.com';
 export const SCOPE = 'https://www.googleapis.com/auth/drive.file'; // only files this app created
 export const FOLDER = '코롱이 노트';
+export const DB = 'kolong-note'; // IndexedDB on this device
+// one collection: entries by date, one Drive file per month ("2026-12.json")
+export const COLLECTIONS = [{ name: 'entries', re: /^\d{4}-\d{2}$/, fileOf: d => d.slice(0, 7) }];
 export const PHOTO_FOLDER = '사진';
 export const PHOTO_MAX = 3;        // per day
 export const PHOTO_EDGE = 1600;    // longest side in px after shrinking

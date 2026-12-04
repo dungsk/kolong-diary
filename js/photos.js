@@ -1,8 +1,8 @@
 // Diary photos: shrunk on the device, kept as Blobs under 'img:<k>', uploaded by drive.js.
 // A photo in an entry is {k, w, h, id?}: k = local key, id = Drive file id once uploaded.
-import { PHOTO_EDGE } from './config.js';
-import { kv, trashLater } from './store.js';
-import { hasToken, fetchFile } from './drive.js';
+import { PHOTO_EDGE, PHOTO_FOLDER } from './config.js';
+import { ST, kv, trashLater, persistNow } from './store.js';
+import { hasToken, fetchFile, folder, createFile, addSyncStep } from './drive.js';
 import { newId } from './core.js';
 import { el } from './ui.js';
 
@@ -56,6 +56,24 @@ export async function forgetPhotos(entries) {
   for (const u of urls.values()) URL.revokeObjectURL(u);
   urls.clear();
 }
+
+// sync step: photos taken on this device have no Drive id yet; the entry is re-saved once they have one
+addSyncStep(async () => {
+  for (const [d, e] of Object.entries(ST.entries)) {
+    if (e.deleted || !e.photos) continue;
+    let uploaded = false;
+    for (const [i, p] of e.photos.entries()) {
+      if (p.id) continue;
+      const blob = await kv.get('img:' + p.k);
+      if (!(blob instanceof Blob)) continue; // taken on another device that has not synced yet
+      let pf;
+      try { pf = await folder(PHOTO_FOLDER); } catch (err) { if (err.status !== 404) throw err; delete ST.folders[PHOTO_FOLDER]; pf = await folder(PHOTO_FOLDER); }
+      p.id = (await (await createFile(`${d}-${i + 1}.jpg`, pf, 'image/jpeg', blob)).json()).id;
+      uploaded = true;
+    }
+    if (uploaded) { e.updated = Date.now(); ST.dirty.add(d.slice(0, 7)); await persistNow(); }
+  }
+});
 
 // thumbnail strip with an "add" tile while there is room
 export function renderThumbs(box, photos, max, { onOpen, onAdd }) {

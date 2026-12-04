@@ -1,11 +1,37 @@
-// Diary screens: "쓰기" (one day: mood, text, photos, share card) and "달력" (a month of faces).
+// Diary screens: "쓰기" (one day: mood, text, photos, share card, a month ago), "달력" (a month of faces), "사진" (a month of photos).
 import { SP, MOODS, SAYS, PHOTO_MAX } from './config.js';
-import { ST, getEntry, putEntry, deleteEntry } from './store.js';
+import { get, live, put, remove } from './store.js';
 import { sync } from './drive.js';
-import { today, addDays, ymd, pad, WD, dateLabel, streak } from './core.js';
+import { today, addDays, ymd, pad, WD, dateLabel, monthDay, monthAgo, streak } from './core.js';
 import { addPhotos, photoURL, dropPhoto, renderThumbs } from './photos.js';
 import { makeCard } from './card.js';
 import { $, el, toast, saveBlob, twoTap, nav } from './ui.js';
+import { reward } from './bones.js';
+
+/* ---------- entries: {mood, text, photos?, updated} by date ---------- */
+export const getEntry = d => get('entries', d);
+// returns false when nothing changed (no upload, no new "updated")
+function putEntry(d, mood, text, photos = []) {
+  const old = getEntry(d);
+  // keep Drive ids that sync assigned while this draft was open
+  photos = photos.map(p => {
+    const o = !p.id && old && old.photos && old.photos.find(x => x.k === p.k && x.id);
+    return o ? { ...p, id: o.id } : p;
+  });
+  if (old && old.text === text && old.mood === mood && JSON.stringify(old.photos || []) === JSON.stringify(photos)) return false;
+  put('entries', d, { mood: mood || '', text, ...(photos.length ? { photos } : {}) });
+  return true;
+}
+const deleteEntry = d => remove('entries', d);
+
+// bones for the meadow: today's first entry, more on a streak (writing past days earns nothing)
+function payBones() {
+  const t = today();
+  if (!reward('diary:' + t, 50, '오늘 일기')) return;
+  const { n } = streak(x => !!getEntry(x), t);
+  if (n >= 3) reward('diary-streak:' + t, Math.min(n, 10) * 10, `일기 ${n}일 연속`);
+  toast(n >= 3 ? `평원에 뼈다귀를 보냈어요 (${n}일 연속 보너스)` : '평원에 뼈다귀 50개를 보냈어요', 2.5);
+}
 
 // the day on screen; mood/photos are the unsaved draft, text lives in the textarea
 export const day = { date: today(), month: today().slice(0, 7), mood: '', photos: [], typing: false };
@@ -15,7 +41,7 @@ export const isEditing = () => day.typing || document.activeElement === $('text'
 
 /* ---------- write ---------- */
 function save() {
-  if (hasBody()) putEntry(day.date, day.mood, $('text').value, day.photos);
+  if (hasBody() && putEntry(day.date, day.mood, $('text').value, day.photos) && day.date === today()) payBones();
 }
 export function flushEdit() {
   clearTimeout(autosaveT);
@@ -32,8 +58,20 @@ export function renderWrite() {
   day.photos = e && e.photos ? e.photos.map(p => ({ ...p })) : [];
   $('text').value = e ? e.text : '';
   $('delConfirm').hidden = true;
-  renderMoods(); renderPhotos(); renderBuddy();
+  renderMoods(); renderPhotos(); renderBuddy(); renderMemory();
 }
+
+/* ---------- a month ago today ---------- */
+function renderMemory() {
+  const m = $('memory'), d = monthAgo(day.date), e = getEntry(d);
+  m.hidden = !e; m.dataset.d = d;
+  if (!e) return;
+  const first = (e.text || '').split('\n').find(l => l.trim()) || '사진만 남긴 날';
+  m.replaceChildren(el('img', { className: 'face', src: SP[e.mood || 'front'], alt: '' }),
+    el('div', { className: 'mtxt' }, el('small', {}, `한 달 전 ${day.date === today() ? '오늘' : '이날'} · ${monthDay(d)}`), el('span', {}, first)));
+  if (e.photos && e.photos.length) photoURL(e.photos[0]).then(u => { if (u && m.dataset.d === d) m.append(el('img', { className: 'mph', src: u, alt: '' })); });
+}
+$('memory').addEventListener('click', () => goDate($('memory').dataset.d));
 function renderMoods() {
   $('moods').replaceChildren(...MOODS.map(([k, label]) => el('button', {
     type: 'button', className: 'mood', id: 'mood-' + k, 'aria-pressed': String(day.mood === k),
@@ -153,3 +191,24 @@ export function renderCal() {
 function shiftMonth(k) { const [y, m] = day.month.split('-').map(Number); day.month = ymd(new Date(y, m - 1 + k, 1)).slice(0, 7); renderCal(); }
 $('prevMonth').addEventListener('click', () => shiftMonth(-1));
 $('nextMonth').addEventListener('click', () => shiftMonth(1));
+
+/* ---------- photos of a month ---------- */
+export const gal = { month: today().slice(0, 7) };
+export function renderGallery() {
+  const [y, m] = gal.month.split('-').map(Number);
+  $('phMonthTitle').textContent = `${y}년 ${m}월`;
+  $('nextPhMonth').disabled = gal.month >= today().slice(0, 7);
+  const days = live('entries', e => e.photos && e.photos.length).filter(e => e.key.startsWith(gal.month)).sort((a, b) => b.key.localeCompare(a.key));
+  const tiles = [];
+  for (const e of days) for (const p of e.photos) {
+    const b = el('button', { type: 'button', 'aria-label': `${monthDay(e.key)} 일기 열기`, onclick: () => { day.date = e.key; nav.show('write'); } },
+      el('span', { className: 'wait' }, '…'), el('b', {}, String(+e.key.slice(8))));
+    photoURL(p).then(u => { if (u) b.firstChild.replaceWith(el('img', { src: u, alt: '' })); else b.firstChild.textContent = p.id ? '드라이브 연결하면 보여요' : '다른 기기에 있어요'; });
+    tiles.push(b);
+  }
+  $('phStats').textContent = tiles.length ? `사진 ${tiles.length}장 · ${days.length}일` : '';
+  $('gallery').replaceChildren(...(tiles.length ? tiles : [el('p', { className: 'gallery-empty' }, '이 달엔 사진이 없어요. 쓰기 화면에서 사진을 붙여 보세요')]));
+}
+function shiftPhMonth(k) { const [y, m] = gal.month.split('-').map(Number); gal.month = ymd(new Date(y, m - 1 + k, 1)).slice(0, 7); renderGallery(); }
+$('prevPhMonth').addEventListener('click', () => shiftPhMonth(-1));
+$('nextPhMonth').addEventListener('click', () => shiftPhMonth(1));
