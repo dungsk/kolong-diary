@@ -9,7 +9,7 @@
 빌드 단계가 없다. 이 폴더가 그대로 사이트다.
 
 ```
-cd C:/dev && py -m http.server 8773   # http://localhost:8773/kolong-diary/ (구글 로그인 허용 출처; 형제 앱과 같은 출처)
+cd C:/dev/korong-serve && py -m http.server 8773   # http://localhost:8773/kolong-diary/ (구글 로그인 허용 출처; 형제 앱과 같은 출처)
 npm test                    # = node --test tests/*.test.mjs
 ```
 

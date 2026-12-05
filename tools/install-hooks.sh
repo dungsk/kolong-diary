@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copy the shared guard and rules into every Korong repo under C:/dev and install the git hook.
+# Copy the shared guard and rules into every sibling Korong repo (same parent folder) and install the git hook.
 # usage (from any Korong repo): sh tools/install-hooks.sh
 src=$(cd "$(dirname "$0")/.." && pwd)
 for r in "$src"/../kolong-*/ "$src"/../korong-game/; do
