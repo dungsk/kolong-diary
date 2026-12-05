@@ -1,6 +1,6 @@
 #!/bin/sh
 # Korong repos' commit guard (same file in every repo; installed as .git/hooks/pre-commit by tools/install-hooks.sh).
-# Stops the commit when: tests fail, a shared file differs from the other Korong repos,
+# Stops the commit when: tests or lint fail, a shared file differs from the other Korong repos,
 # or a Korong drawing is not one of the originals. Messages are ASCII (Windows cp949 console).
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
@@ -13,8 +13,11 @@ if [ -f package.json ] && grep -q '"test"' package.json; then
   fi
 fi
 
+# 1b. lint: every rule is a past mistake turned into a check (tools/lint.mjs)
+if [ -f tools/lint.mjs ] && ! node tools/lint.mjs; then fail=1; fi
+
 # 2. shared files must be identical in every sibling repo that has them
-for f in js/store.js js/drive.js js/ui.js js/bones.js js/shell.js css/base.css tools/pre-commit tools/korong-art.sha256 CLAUDE.md; do
+for f in js/store.js js/drive.js js/ui.js js/bones.js js/shell.js css/base.css tools/pre-commit tools/lint.mjs tools/korong-art.sha256 CLAUDE.md; do
   [ -f "$f" ] || continue
   for other in ../kolong-*/ ../korong-game/; do
     o="$other$f"
