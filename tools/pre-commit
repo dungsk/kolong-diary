@@ -1,0 +1,40 @@
+#!/bin/sh
+# Korong repos' commit guard (same file in every repo; installed as .git/hooks/pre-commit by tools/install-hooks.sh).
+# Stops the commit when: tests fail, a shared file differs from the other Korong repos,
+# or a Korong drawing is not one of the originals. Messages are ASCII (Windows cp949 console).
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+fail=0
+
+# 1. tests
+if [ -f package.json ] && grep -q '"test"' package.json; then
+  if ! npm test --silent >/tmp/korong-test.log 2>&1; then
+    echo "[korong] tests failed - see output below"; tail -25 /tmp/korong-test.log; fail=1
+  fi
+fi
+
+# 2. shared files must be identical in every sibling repo that has them
+for f in js/store.js js/drive.js js/ui.js js/bones.js js/shell.js css/base.css tools/pre-commit tools/korong-art.sha256 CLAUDE.md; do
+  [ -f "$f" ] || continue
+  for other in ../kolong-*/ ../korong-game/; do
+    o="$other$f"
+    [ -f "$o" ] || continue
+    [ "$(cd "$other" && pwd)" = "$root" ] && continue
+    if ! cmp -s "$f" "$o"; then echo "[korong] shared file differs: $f vs $o (copy the new version to every repo)"; fail=1; fi
+  done
+done
+
+# 3. only original Korong drawings
+art=tools/korong-art.sha256
+for f in $(git diff --cached --name-only --diff-filter=AM | grep -E '^(sprites/.*\.webp|parts/.*\.png)$'); do
+  h=$(git show ":$f" | sha256sum | cut -d' ' -f1)
+  if ! grep -q "^$h " "$art" 2>/dev/null; then echo "[korong] $f is not an original Korong drawing (not in $art). Never redraw Korong."; fail=1; fi
+done
+
+# 4. reminder: service worker cache version
+if [ -f sw.js ] && ! git diff --cached --name-only | grep -qx sw.js && git diff --cached --name-only | grep -qvE '^(docs/|README|CLAUDE|tests/|tools/)'; then
+  echo "[korong] note: app files changed but sw.js CACHE was not bumped (phones may keep old files)"
+fi
+
+[ $fail = 0 ] || { echo "[korong] commit stopped. Fix the above (or, only if you really mean it: git commit --no-verify)"; exit 1; }
+exit 0

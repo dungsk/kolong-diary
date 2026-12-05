@@ -32,6 +32,7 @@ export const kv = (() => {
    folders: Drive folder ids by name; trashQ: Drive file ids to move to the trash on next sync */
 export const ST = { acct: null, dirty: new Set(), remote: {}, folders: {}, trashQ: [] };
 export const COL = Object.fromEntries(COLLECTIONS.map(c => [c.name, c]));
+for (const c of COLLECTIONS) ST[c.name] = {}; // empty until loadStore(), so an early redraw finds nothing instead of failing
 const SAVED = ['remote', 'folders', 'trashQ', ...COLLECTIONS.map(c => c.name)];
 
 export const storeKey = () => 'data:' + (ST.acct ? ST.acct.email : 'local');
