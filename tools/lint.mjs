@@ -10,7 +10,7 @@ const report = (file, line, msg) => problems.push(`${file}:${line}: ${msg}`);
 const eachLine = (file, fn) => read(file).split('\n').forEach((text, i) => fn(text, i + 1));
 
 // 1. pure modules stay pure: no screen, storage or network, so tests can run them in node
-const PURE = ['js/core.js', 'js/reading.js', 'js/texts.js'];
+const PURE = ['js/core.js', 'js/reading.js', 'js/texts.js', 'js/dev.js', 'js/devnotes-core.js'];
 const PURE_IMPORTS = /from '\.\/(core|reading|texts)\.js'/;
 for (const f of PURE.filter(existsSync)) eachLine(f, (t, n) => {
   if (/^\s*\/\//.test(t)) return;
