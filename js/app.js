@@ -79,7 +79,7 @@ $('loginBtn').addEventListener('click', async () => {
   }
 });
 $('loginChip').addEventListener('click', openLogin);
-$('skipLogin').addEventListener('click', async () => { await kv.set('skipGate', true); $('gate').hidden = true; renderStatus(); });
+$('skipLogin').addEventListener('click', () => { $('gate').hidden = true; });
 
 /* ---------- settings ---------- */
 function renderSettings() {
@@ -130,8 +130,7 @@ $('hdrImg').src = SP.front; $('gateImg').src = SP.main;
 if (CLIENT_ID) { ST.acct = (await kv.get('acct')) || null; loadGsi().catch(() => {}); }
 await loadStore();
 show('write');
-if (CLIENT_ID && !ST.acct && !(await kv.get('skipGate'))) showGate();
-else if (ST.acct) sync(false);
+if (ST.acct) sync(false); // a first visit goes straight in: records stay on this device until the login chip is used
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // for debugging in the browser console
