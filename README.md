@@ -1,6 +1,6 @@
 # 코롱이 노트
 
-하루 한 장, 코롱이랑 쓰는 일기. 홈은 [코롱이 평원](https://dungsk.github.io/kolong/)이고, 업무 기록은 [코롱이 타임시트](https://github.com/dungsk/kolong-timesheet)로 분리됐다. https://dungsk.github.io/kolong-diary/
+하루 한 장, 코롱이랑 쓰는 일기. 홈은 [코롱이 평원](https://dungsk.github.io/kolong/)이다. https://dungsk.github.io/kolong-diary/
 
 기록은 각자의 구글 드라이브(`코롱이 노트` 폴더)에만 저장된다. 서버도 DB도 없다. 명세는 [docs/SPEC.md](docs/SPEC.md).
 

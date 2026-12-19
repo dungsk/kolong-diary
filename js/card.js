@@ -16,7 +16,7 @@ async function drawFit(x, src, l, t, maxW, maxH) { // contain
 
 // day = {date, mood, text, photo: object URL or null}; returns a PNG Blob
 export async function makeCard(day) {
-  try { await Promise.all([document.fonts.load('64px Jua'), document.fonts.load('42px "Gowun Dodum"')]); } catch (e) {}
+  try { await Promise.all([document.fonts.load('700 64px "Pretendard Variable", sans-serif', '코롱이 노트0123456789월화수목금토일요일'), document.fonts.load('42px "Pretendard Variable", sans-serif', day.text + MOODS.map(m => m[1]).join('') + '0123456789년 ·…')]); } catch (e) {}
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'), d = parse(day.date);
 
@@ -25,10 +25,10 @@ export async function makeCard(day) {
   x.strokeStyle = 'rgba(15,53,87,.12)'; x.lineWidth = 2; x.stroke();
 
   // header: date, year and mood, Korong's face on the right
-  x.fillStyle = NAVY; x.font = '64px Jua';
+  x.fillStyle = NAVY; x.font = '700 64px "Pretendard Variable", sans-serif';
   x.fillText(`${d.getMonth() + 1}월 ${d.getDate()}일 ${WD[d.getDay()]}요일`, M, 190);
   const mood = MOODS.find(m => m[0] === day.mood);
-  x.fillStyle = SOFT; x.font = '36px "Gowun Dodum"';
+  x.fillStyle = SOFT; x.font = '36px "Pretendard Variable", sans-serif';
   x.fillText(`${d.getFullYear()}년${mood ? ' · ' + mood[1] : ''}`, M + 2, 245);
   await drawFit(x, SP[day.mood || 'front'], W - M - 210, 80, 210, 210);
 
@@ -44,7 +44,7 @@ export async function makeCard(day) {
   }
   if (day.text) {
     const LH = 70, maxLines = Math.max(2, Math.floor((H - 230 - y) / LH));
-    x.font = '42px "Gowun Dodum"'; x.fillStyle = INK; x.strokeStyle = 'rgba(110,150,200,.25)'; x.lineWidth = 2;
+    x.font = '42px "Pretendard Variable", sans-serif'; x.fillStyle = INK; x.strokeStyle = 'rgba(110,150,200,.25)'; x.lineWidth = 2;
     let lines = wrapLines(day.text, W - 2 * M, s => x.measureText(s).width);
     if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].slice(0, -2) + '…'; }
     lines.forEach((ln, i) => {
@@ -58,6 +58,6 @@ export async function makeCard(day) {
 
   // footer
   await drawFit(x, SP.front, M - 4, H - 178, 70, 70);
-  x.fillStyle = NAVY; x.font = '38px Jua'; x.fillText('코롱이 노트', M + 76, H - 122);
+  x.fillStyle = NAVY; x.font = '700 38px "Pretendard Variable", sans-serif'; x.fillText('코롱이 노트', M + 76, H - 122);
   return new Promise(r => c.toBlob(r, 'image/png'));
 }
