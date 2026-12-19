@@ -115,8 +115,9 @@ addEventListener('keydown', e => { if (e.key === 'Escape') for (const id of ['se
 /* ---------- lifecycle ---------- */
 addEventListener('online', () => { renderStatus(); sync(false); });
 addEventListener('offline', renderStatus);
-document.addEventListener('visibilitychange', () => {
+document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { flushEdit(); persistNow(); return; }
+  await persistNow(); rerender(); // takes in what another tab wrote meanwhile
   // reopened on a later day with nothing written: jump to today
   if (view === 'write' && day.date < today() && !getEntry(day.date) && !$('text').value.trim()) goDate(today());
   sync(false);

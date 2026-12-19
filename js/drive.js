@@ -95,6 +95,7 @@ const steps = [];
 export const addSyncStep = fn => steps.push(fn); // runs after merging, before pushing
 
 async function syncOnce() {
+  await persistNow(); // another tab's records go up too
   let fid, files;
   try { fid = await folder(); files = await listFiles(fid); }
   catch (e) { // folder was deleted in Drive: start over with a fresh one
@@ -125,13 +126,14 @@ async function syncOnce() {
   for (const f of [...ST.dirty]) {
     const c = colOf(f);
     if (!c) { ST.dirty.delete(f); continue; }
-    const body = JSON.stringify({ app: FOLDER, kind: c.name, v: 1, file: f, entries: itemsOfFile(ST[c.name], f, c.fileOf) }, null, 1);
+    const write = () => JSON.stringify({ app: FOLDER, kind: c.name, v: 1, file: f, entries: itemsOfFile(ST[c.name], f, c.fileOf) }, null, 1), body = write();
     const known = ST.remote[f];
     const r = known
       ? await gfetch(`${UPL}/files/${known.id}?uploadType=media&fields=id,modifiedTime`, { method: 'PATCH', headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body })
       : await createFile(f + '.json', fid, 'application/json', body);
     const j = await r.json();
-    ST.remote[f] = { id: j.id, modified: j.modifiedTime }; ST.dirty.delete(f);
+    ST.remote[f] = { id: j.id, modified: j.modifiedTime };
+    if (write() === body) ST.dirty.delete(f); else again = true; // edited while it was going up
   }
   await persistNow();
   return changed;

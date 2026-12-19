@@ -52,6 +52,10 @@ for (const f of jsFiles) eachLine(f, (t, n) => {
   if (m && /[^\x00-\x7f]/.test(m[2])) report(f, n, 'non-ASCII text in console output. Log ASCII only; show Korean to people via the screen.');
 });
 
+// 6. every Korong app shares one origin, so a service worker that deletes all other caches wipes the sibling apps' offline files
+if (existsSync('sw.js') && /caches\.delete\(/.test(read('sw.js')) && !/startsWith\(/.test(read('sw.js')))
+  report('sw.js', 1, "deletes the other apps' caches. Filter the keys by this app's own prefix: k.startsWith(CACHE.replace(/\\d+$/, '')) && k !== CACHE");
+
 if (problems.length) {
   console.log('[korong lint] ' + problems.length + ' problem(s):\n' + problems.join('\n'));
   process.exit(1);

@@ -14,15 +14,22 @@ export const kv = (() => {
     const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
     t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error);
   }));
-  const idb = { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)) };
+  // read, change and write in one transaction, so two tabs take turns instead of overwriting each other
+  const idbUpdate = (k, fn) => open().then(db => new Promise((res, rej) => {
+    const t = db.transaction('kv', 'readwrite'), s = t.objectStore('kv'), q = s.get(k);
+    q.onsuccess = () => { try { s.put(fn(q.result), k); } catch (e) { t.abort(); } };
+    t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error || new Error('kv'));
+  }));
+  const idb = { update: idbUpdate, get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)) };
   const ls = {
     get: async k => { const v = localStorage.getItem(DB + ':' + k); return v ? JSON.parse(v) : undefined; },
     set: async (k, v) => localStorage.setItem(DB + ':' + k, JSON.stringify(v)),
     del: async k => localStorage.removeItem(DB + ':' + k),
+    update: async (k, fn) => ls.set(k, fn(await ls.get(k))),
   };
   let impl = idb;
   const safe = name => async (...a) => { try { return await impl[name](...a); } catch (e) { impl = ls; return ls[name](...a); } };
-  return { get: safe('get'), set: safe('set'), del: safe('del') };
+  return { get: safe('get'), set: safe('set'), del: safe('del'), update: safe('update') };
 })();
 
 /* ---------- state ----------
@@ -36,20 +43,33 @@ for (const c of COLLECTIONS) ST[c.name] = {}; // empty until loadStore(), so an 
 const SAVED = ['remote', 'folders', 'trashQ', ...COLLECTIONS.map(c => c.name)];
 
 export const storeKey = () => 'data:' + (ST.acct ? ST.acct.email : 'local');
-let extra = {}; // fields written by other versions of the app: kept as they are, never dropped
+let base = { dirty: [], trashQ: [] }; // what storage held when this tab last read or wrote it
 export async function loadStore() {
   const d = (await kv.get(storeKey())) || {};
-  extra = { ...d }; for (const k of [...SAVED, 'dirty']) delete extra[k];
+  base = { dirty: d.dirty || [], trashQ: d.trashQ || [] };
   ST.remote = d.remote || {}; ST.folders = d.folders || {}; ST.trashQ = d.trashQ || []; ST.dirty = new Set(d.dirty || []);
   for (const c of COLLECTIONS) ST[c.name] = d[c.name] || {};
 }
+// Saving also takes in what another tab stored since: the newer record wins on both sides, so an old tab
+// can save (or be hidden) without erasing anything. Fields of other app versions stay as they are.
 export function persistNow() {
-  const o = { ...extra, dirty: [...ST.dirty] };
-  for (const k of SAVED) o[k] = ST[k];
-  return kv.set(storeKey(), o);
+  const mine = { dirty: ST.dirty }, was = base;
+  for (const k of SAVED) mine[k] = ST[k];
+  return kv.update(storeKey(), (stored = {}) => {
+    for (const c of COLLECTIONS) for (const [k, v] of Object.entries(stored[c.name] || {})) {
+      const l = mine[c.name][k];
+      if (!l || (v.updated || 0) > (l.updated || 0)) mine[c.name][k] = v;
+    }
+    // only what the other tab added; what this tab finished uploading must not come back
+    for (const f of stored.dirty || []) if (!was.dirty.includes(f)) mine.dirty.add(f);
+    for (const id of stored.trashQ || []) if (!was.trashQ.includes(id) && !mine.trashQ.includes(id)) mine.trashQ.push(id);
+    was.dirty = [...mine.dirty]; was.trashQ = [...mine.trashQ];
+    return { ...stored, ...mine, dirty: was.dirty, trashQ: was.trashQ };
+  });
 }
-let persistT = 0;
-export function persist() { clearTimeout(persistT); persistT = setTimeout(persistNow, 120); }
+// at once, but one write for edits made together: waiting lost records when the page was left right after
+let queued = false;
+export function persist() { if (queued) return; queued = true; queueMicrotask(() => { queued = false; persistNow(); }); }
 
 // screens and sync subscribe here; called after every local edit
 const listeners = new Set();
